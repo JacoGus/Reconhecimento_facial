@@ -51,11 +51,37 @@ class FaceRecognitionSystem:
             gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
             faces = self.face_cascade.detectMultiScale(gray, 1.3, 5)
             
-            # Desenhar retângulo ao redor da face detectada
+            # Desenhar retângulo ao redor da face detectada com melhor estilo
             for (x, y, w, h) in faces:
-                cv2.rectangle(frame, (x, y), (x+w, y+h), (255, 0, 0), 2)
-                cv2.putText(frame, f"Foto {photo_count + 1}/{num_photos}", 
-                           (x, y-10), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 0, 0), 2)
+                # Cores mais suaves para coleta
+                border_color = (100, 200, 255)  # Azul claro
+                text_color = (255, 255, 255)    # Branco
+                shadow_color = (0, 0, 0)        # Preto para sombra
+                
+                # Desenhar retângulo com borda mais grossa
+                cv2.rectangle(frame, (x, y), (x+w, y+h), border_color, 3)
+                
+                # Preparar texto
+                text = f"Foto {photo_count + 1}/{num_photos}"
+                font = cv2.FONT_HERSHEY_DUPLEX
+                font_scale = 0.8
+                thickness = 2
+                
+                # Calcular posição do texto
+                text_size = cv2.getTextSize(text, font, font_scale, thickness)[0]
+                text_x = x + (w - text_size[0]) // 2
+                text_y = y - 15
+                
+                # Desenhar fundo para o texto
+                padding = 5
+                cv2.rectangle(frame, 
+                             (text_x - padding, text_y - text_size[1] - padding), 
+                             (text_x + text_size[0] + padding, text_y + padding), 
+                             (50, 100, 200), cv2.FILLED)
+                
+                # Adicionar sombra ao texto
+                cv2.putText(frame, text, (text_x + 1, text_y + 1), font, font_scale, shadow_color, thickness + 1)
+                cv2.putText(frame, text, (text_x, text_y), font, font_scale, text_color, thickness)
             
             cv2.imshow('Coleta de Dados - Pressione ESPAÇO para capturar', frame)
             
@@ -179,16 +205,41 @@ class FaceRecognitionSystem:
             bottom *= 4
             left *= 4
             
-            # Escolher cor baseada no nome
-            color = (0, 255, 0) if name != "Desconhecido" else (0, 0, 255)
+            # Escolher cores baseadas no nome - mais suaves e legíveis
+            if name != "Desconhecido":
+                # Pessoa conhecida - azul suave
+                border_color = (100, 150, 255)  # Azul mais suave
+                label_color = (50, 100, 200)    # Azul escuro para fundo
+                text_color = (255, 255, 255)    # Branco para texto
+            else:
+                # Pessoa desconhecida - vermelho suave
+                border_color = (100, 100, 255)  # Vermelho mais suave
+                label_color = (50, 50, 150)     # Vermelho escuro para fundo
+                text_color = (255, 255, 255)    # Branco para texto
             
-            # Desenhar retângulo
-            cv2.rectangle(frame, (left, top), (right, bottom), color, 2)
+            # Desenhar retângulo com borda mais grossa e suave
+            cv2.rectangle(frame, (left, top), (right, bottom), border_color, 3)
             
-            # Desenhar label
-            cv2.rectangle(frame, (left, bottom - 35), (right, bottom), color, cv2.FILLED)
+            # Desenhar label com fundo mais escuro
+            label_height = 40
+            cv2.rectangle(frame, (left, bottom - label_height), (right, bottom), label_color, cv2.FILLED)
+            
+            # Adicionar borda ao label para melhor contraste
+            cv2.rectangle(frame, (left, bottom - label_height), (right, bottom), border_color, 2)
+            
+            # Desenhar texto com fonte maior e mais legível
             font = cv2.FONT_HERSHEY_DUPLEX
-            cv2.putText(frame, name, (left + 6, bottom - 6), font, 0.6, (255, 255, 255), 1)
+            font_scale = 0.7
+            thickness = 2
+            
+            # Calcular posição centralizada do texto
+            text_size = cv2.getTextSize(name, font, font_scale, thickness)[0]
+            text_x = left + (right - left - text_size[0]) // 2
+            text_y = bottom - 10
+            
+            # Adicionar sombra ao texto para melhor legibilidade
+            cv2.putText(frame, name, (text_x + 1, text_y + 1), font, font_scale, (0, 0, 0), thickness + 1)
+            cv2.putText(frame, name, (text_x, text_y), font, font_scale, text_color, thickness)
         
         return frame
     
@@ -230,7 +281,9 @@ class FaceRecognitionSystem:
         self.is_recording = False
         if self.cap:
             self.cap.release()
+            self.cap = None
         cv2.destroyAllWindows()
+        print("Reconhecimento finalizado.")
 
 class FaceRecognitionGUI:
     def __init__(self):
@@ -238,6 +291,7 @@ class FaceRecognitionGUI:
         self.root = tk.Tk()
         self.root.title("Sistema de Reconhecimento Facial")
         self.root.geometry("500x400")
+        self.recognition_running = False  # Flag para controlar execução
         
         self.setup_gui()
     
@@ -282,9 +336,14 @@ class FaceRecognitionGUI:
                                    font=("Arial", 12, "bold"))
         recog_frame.pack(pady=10, padx=20, fill="x")
         
+        # Botões de reconhecimento
         recog_btn = tk.Button(recog_frame, text="Iniciar Reconhecimento", 
                              command=self.start_recognition, bg="lightcoral")
-        recog_btn.pack(pady=10)
+        recog_btn.pack(pady=5)
+        
+        stop_btn = tk.Button(recog_frame, text="Parar Reconhecimento", 
+                            command=self.stop_recognition, bg="lightgray")
+        stop_btn.pack(pady=5)
         
         # Status
         self.status_label = tk.Label(self.root, text="Pronto para usar", 
@@ -337,16 +396,35 @@ class FaceRecognitionGUI:
         """
         Inicia reconhecimento em thread separada
         """
+        if self.recognition_running:
+            messagebox.showwarning("Aviso", "Reconhecimento já está em execução!")
+            return
+        
         def recognition_thread():
             try:
+                self.recognition_running = True
                 self.status_label.config(text="Iniciando reconhecimento...", fg="orange")
                 self.system.start_recognition()
                 self.status_label.config(text="Reconhecimento finalizado", fg="blue")
             except Exception as e:
                 self.status_label.config(text=f"Erro no reconhecimento: {str(e)}", fg="red")
                 messagebox.showerror("Erro", str(e))
+            finally:
+                self.recognition_running = False
         
         threading.Thread(target=recognition_thread, daemon=True).start()
+    
+    def stop_recognition(self):
+        """
+        Para o reconhecimento via interface
+        """
+        if not self.recognition_running:
+            messagebox.showinfo("Info", "Nenhum reconhecimento em execução.")
+            return
+        
+        self.system.stop_recognition()
+        self.recognition_running = False
+        self.status_label.config(text="Reconhecimento parado pelo usuário", fg="orange")
     
     def run(self):
         """
